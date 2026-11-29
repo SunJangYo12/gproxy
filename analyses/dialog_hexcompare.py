@@ -86,6 +86,10 @@ class HexCompareWindow(QMainWindow):
         layout_b.addWidget(self.view_b)
         layout_b.addLayout(btnb_layout)
 
+        # cek perubahan text
+        self.view_a.textChanged.connect(self.compare_views)
+        self.view_b.textChanged.connect(self.compare_views)
+
         # Gabung
         splitter.addWidget(panel_a)
         splitter.addWidget(panel_b)
@@ -99,6 +103,55 @@ class HexCompareWindow(QMainWindow):
         layout.addWidget(splitter)
 
         self.setCentralWidget(central)
+
+    def highlight_lines(self, view, indexes):
+        selections = []
+
+        fmt = QTextCharFormat()
+        fmt.setBackground(QColor("#ffb3b3"))
+
+        for index in indexes:
+            block = view.document().findBlockByNumber(index)
+
+            if not block.isValid():
+                continue
+
+            selection = QTextEdit.ExtraSelection()
+            selection.cursor = QTextCursor(block)
+            selection.format = fmt
+            selection.format.setProperty(
+                QTextFormat.FullWidthSelection, True
+            )
+
+            selections.append(selection)
+
+        view.setExtraSelections(selections)
+
+    def compare_views(self):
+        lines_a = self.view_a.toPlainText().splitlines()
+        lines_b = self.view_b.toPlainText().splitlines()
+
+        diff_a = []
+        diff_b = []
+
+        total = max(len(lines_a), len(lines_b))
+
+        for i in range(total):
+
+            a = lines_a[i] if i < len(lines_a) else None
+            b = lines_b[i] if i < len(lines_b) else None
+
+            if a != b:
+                if a is not None:
+                    diff_a.append(i)
+
+                if b is not None:
+                    diff_b.append(i)
+
+        self.highlight_lines(self.view_a, diff_a)
+        self.highlight_lines(self.view_b, diff_b)
+
+
 
     def create_view(self):
         view = QPlainTextEdit()

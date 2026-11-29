@@ -10,7 +10,7 @@ from PySide6.QtGui import (
     QTextCharFormat, QColor, QTextFormat
 )
 import os
-
+import re
 
 class HexCompareWindow(QMainWindow):
     def __init__(self):
@@ -104,6 +104,78 @@ class HexCompareWindow(QMainWindow):
 
         self.setCentralWidget(central)
 
+    def parse_hex_dump(self, view):
+        result = {}
+
+        lines = view.toPlainText().splitlines()
+        line_start = 0
+
+        for line in lines:
+
+            match = re.match(
+                r"^\s*0x([0-9a-fA-F]+):\s*(.*?)\s*\|",
+                line
+            )
+
+            if not match:
+                line_start += len(line) + 1
+                continue
+
+            offset = int(match.group(1), 16)
+            hex_text = match.group(2)
+
+            # Ambil semua byte dari bagian hex
+            tokens = re.findall(
+                r"[0-9a-fA-F]{4}|[0-9a-fA-F]{2}",
+                hex_text
+            )
+
+            byte_positions = []
+            current = offset
+
+            for token in tokens:
+                for i in range(0, len(token), 2):
+                    pos = line_start + match.start(2) + \
+                          match.group(2).find(token) + i
+
+                    byte_positions.append(
+                        (current, int(token[i:i+2], 16), pos)
+                    )
+
+                    current += 1
+
+            result[offset] = byte_positions
+
+            line_start += len(line) + 1
+
+        return result
+
+
+    def highlight_bytes(self, view, positions):
+        selections = []
+
+        fmt = QTextCharFormat()
+        fmt.setBackground(QColor("#ff7777"))
+        fmt.setForeground(QColor("#000000"))
+
+        for pos in positions:
+            cursor = QTextCursor(view.document())
+
+            cursor.setPosition(pos)
+            cursor.setPosition(
+                pos + 2,
+                QTextCursor.KeepAnchor
+            )
+
+            selection = QTextEdit.ExtraSelection()
+            selection.cursor = cursor
+            selection.format = fmt
+
+            selections.append(selection)
+
+        view.setExtraSelections(selections)
+
+
     def highlight_lines(self, view, indexes):
         selections = []
 
@@ -127,31 +199,47 @@ class HexCompareWindow(QMainWindow):
 
         view.setExtraSelections(selections)
 
+
     def compare_views(self):
-        lines_a = self.view_a.toPlainText().splitlines()
-        lines_b = self.view_b.toPlainText().splitlines()
+
+        data_a = self.parse_hex_dump(self.view_a)
+        data_b = self.parse_hex_dump(self.view_b)
 
         diff_a = []
         diff_b = []
 
-        total = max(len(lines_a), len(lines_b))
+        # Bandingkan baris berdasarkan offset
+        offsets = set(data_a) | set(data_b)
 
-        for i in range(total):
+        for offset in offsets:
 
-            a = lines_a[i] if i < len(lines_a) else None
-            b = lines_b[i] if i < len(lines_b) else None
+            line_a = data_a.get(offset, [])
+            line_b = data_b.get(offset, [])
 
-            if a != b:
-                if a is not None:
-                    diff_a.append(i)
+            bytes_a = {x[0]: x for x in line_a}
+            bytes_b = {x[0]: x for x in line_b}
 
-                if b is not None:
-                    diff_b.append(i)
+            positions = set(bytes_a) | set(bytes_b)
 
-        self.highlight_lines(self.view_a, diff_a)
-        self.highlight_lines(self.view_b, diff_b)
+            for pos in positions:
 
+                a = bytes_a.get(pos)
+                b = bytes_b.get(pos)
 
+                if a is None:
+                    diff_b.append(b[2])
+                    continue
+
+                if b is None:
+                    diff_a.append(a[2])
+                    continue
+
+                if a[1] != b[1]:
+                    diff_a.append(a[2])
+                    diff_b.append(b[2])
+
+        self.highlight_bytes(self.view_a, diff_a)
+        self.highlight_bytes(self.view_b, diff_b)
 
     def create_view(self):
         view = QPlainTextEdit()

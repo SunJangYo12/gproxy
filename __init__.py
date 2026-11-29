@@ -35,6 +35,7 @@ from .gproxy import (
 )
 from gproxy.data_global import GLOBAL, SIGNALS
 from .analyses.binja import SkoringFuncs
+from .analyses.dialog_hexcompare import HexCompareWindow
 
 
 __service_thread = None
@@ -142,7 +143,6 @@ PluginCommand.register(
     "untuk mengumpulkan skor", analysesSkor)
 
 
-
 def warnaJejak(bv, addr, count):
     color = '0xaa00aa'
     addr = int(addr, 0)
@@ -156,16 +156,48 @@ def warnaJejak(bv, addr, count):
         bb = bbs[0]
         bb.highlight = color
 
+
+collect_hit_new = set()
+
 def tampilkanJejak(bv):
     with open("/dev/shm/gdb-hit-cc.jsonl") as f:
         func_hit = json.load(f)
 
+    data_baru = [
+        item for item in func_hit
+        if item["addr"] not in collect_hit_new
+    ]
+
     for f in func_hit:
-        print(f"[+] block color: {f['name']} => {f['addr']}")
+        print(f"[+] block color: {f['count']} {f['name']} => {f['addr']}")
         warnaJejak(bv, f['addr'], f['count'])
+
+        collect_hit_new.add(f['addr'])
+
+    print(f"Total hit-count: {len(func_hit)}")
+    print(f"Total data baru: {len(data_baru)}")
+    for f in data_baru:
+        print(f)
 
 
 PluginCommand.register(
     "Gproxy\\Color blocks",
     "hasil jejak eksekusi gdb", tampilkanJejak)
 
+
+
+compare_window = None
+
+def tampilkanCompare(bv):
+    global compare_window
+
+    if compare_window is None:
+        compare_window = HexCompareWindow()
+
+    compare_window.show()
+    compare_window.raise_()
+    compare_window.activateWindow()
+
+PluginCommand.register(
+    "Gproxy\\Compare Hex",
+    "hasil debug buffer hex", tampilkanCompare)

@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.dirname(MYFILE))
 from settings import Settings
 
 import sniff_m2 # optional for RE mikrotik protocol
+import buffer_debug # optional for RE function debug buffer
 import trace_buffer
 import trace_memory
 import kernel_cmd
@@ -325,10 +326,9 @@ class TraceBreakpoint(gdb.Breakpoint):
                 gdb_memregs = "".join(result)
 
         elif self.func_name:
-            if self.target != "call-count":
+            if self.target == "mikrotik":
                 print(f"[TRACE] Hit {self.func_name}  => {self.addr}")
 
-            if self.target == "mikrotik":
                 global mikrotik_dump_iter
                 global mikrotik_dump_index
 
@@ -348,6 +348,23 @@ class TraceBreakpoint(gdb.Breakpoint):
                 #proxy.settofrida_func("", "update_gdb_mikrotik")
 
 
+            elif self.target == "call-count-buffer":
+                self._append_gdbfunc(self.func_name, self.addr)
+
+                out = []
+                for f_name, data in gdb_functions.items():
+                    data_cc = {
+                        "count": data['count'],
+                        "addr": data['addr'],
+                        "name": f_name
+                    }
+                    out.append(data_cc)
+                    #print(f"[TRACE] Hit {data['count']} {f_name}  => {data['addr']}")
+
+                #print(f"Total: {len(gdb_functions)}")
+                buffer_debug.buffer_trace_debug(self.func_name, data)
+                print("")
+
             elif self.target == "call-count":
                 self._append_gdbfunc(self.func_name, self.addr)
 
@@ -361,7 +378,8 @@ class TraceBreakpoint(gdb.Breakpoint):
                     out.append(data_cc)
                     print(f"[TRACE] Hit {data['count']} {f_name}  => {data['addr']}")
 
-                print("\n")
+                print("")
+                print(f"Total: {len(gdb_functions)}")
 
                 with open(f"/dev/shm/gdb-hit-cc.jsonl", "w") as fd:
                     fd.write(json.dumps(out) + "\n")
@@ -370,15 +388,18 @@ class TraceBreakpoint(gdb.Breakpoint):
 
 
             elif self.target == "zzzzzzz":
+                print(f"[TRACE] Hit {self.func_name}  => {self.addr}")
                 trace_buffer.buffer_trace(self.func_name)
 
             if self.bn:
+                print(f"[TRACE] Hit {self.func_name}  => {self.addr}")
                 output = f"{self.addr}|||{self.func_name}T_T{gdb_memregs}T_T{gdb_memstruct}T_T{gdb_stack}"
                 output = base64.b64encode(output.encode()).decode()
                 proxy.settogdb(output)
 
             # Custom hook
             if self.hook:
+                print(f"[TRACE] Hit {self.func_name}  => {self.addr}")
                 kernel_cmd.hook(self.func_name, proxy)
         else:
             print(f"[TRACE] Hit {self.addr}")
@@ -561,10 +582,15 @@ class LoadTrace(gdb.Command):
         if arg == "run":
             print("[+] starting traces..")
 
+        elif arg == "run-cc-buffer":
+            print("[+] starting traces buffer debug call-count..")
+            target = "call-count-buffer"
+            bn = False
+
         elif arg == "run-cc":
             print("[+] starting traces call-count..")
             target = "call-count"
-            bn = True
+            bn = False
 
         elif arg == "run-mikrotik":
             target = "mikrotik"

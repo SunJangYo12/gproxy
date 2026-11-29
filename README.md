@@ -124,6 +124,18 @@ NOTE:
     - plugins > gproxy > color block
 ```
 
+# Debug buffer di fungsi trace hit GDB & binja(PASIF)
+```
+1. cari fungsi menarik di binja dan paste ke /tmp/funcs.txt misal recvmsg
+2. (gdb) cmdtracefunc run-cc-buffer lalu continue
+    ini akan otomatis menyimpan buffer ke /dev/shm/outbuffer
+3. open bn > plugin > gproxy > compare hex
+
+NOTE: situasi ini sangat cocok saat rekam paket wireshark lalu apakah byte
+paket identik di wireshark dan fungsi target yang di debug buffer-nya
+```
+
+
 # Trace function basic block
 ```
 1. open bn > view > block list

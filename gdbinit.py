@@ -673,6 +673,8 @@ class LoadTrace(gdb.Command):
             print("          setup breakpoint, continue for start, with send to binaryninja")
             print("Usage: cmdtracefunc run-cc")
             print("          setup breakpoint, continue for start, call count in gdb and dump to file")
+            print("Usage: cmdtracefunc run-cc-buffer")
+            print("          setup breakpoint, continue for start, call count in gdb and dump to file untuk debug fungsi argumen misal recvmsg")
             print("Usage: cmdtracefunc run-mikrotik <= custom function hook in binary mikrotik for sniff M2 message protocol")
 
             print("Usage: cmdtracefunc run-bn-block")

@@ -666,7 +666,7 @@ class LoadTrace(gdb.Command):
             print("\nImportant: binaryninja harus di rebase mengikuti base address gdb")
             print("Usage: cmdtracefunc gen-import <= generate function import addr from binja")
             print("Usage: cmdtracefunc gen-export <= generate function export addr from binja")
-            print("Usage: cmdtracefunc gen-block 0x123 <= generate function addr from binja by address function block")
+            print("Usage: cmdtracefunc gen-block 0x123,0x22.. <= generate function addr from binja by address function block")
             print("Usage: cmdtracefunc dprintf <= trace with dprintf(old) now using breakpoint")
             print("Usage: cmdtracefunc run <= setup breakpoint, continue for start")
             print("Usage: cmdtracefunc run-bn")

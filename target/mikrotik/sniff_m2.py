@@ -222,8 +222,8 @@ def parse_m2_packet(data, buf_addr):
             m2_data = parse_m2_attribute(data[0:pkt_len+50])
             attr_M2["m2_data"] = m2_data
 
-            #for i in m2_data:
-            #    print(i)
+            for i in m2_data:
+                print(i)
         except Exception as e:
             traceback.print_exc()
     else:
@@ -240,8 +240,40 @@ def parse_m2_packet(data, buf_addr):
         print(f" 0x{i:04x}: {hex_part:<48} |{ascii_part}|")
         outdump.append(f" 0x{i:04x}: {hex_part:<48} |{ascii_part}|\n")
 
+    print("")
     attr_M2["dump"] = "".join(outdump)
     return attr_M2
+
+class TraceAfter(gdb.FinishBreakpoint):
+    def __init__(self, frame, func_name, sockfd, buf_addr, requested_len, fdata=None):
+        super().__init__(frame, internal=False)
+        self.func_name = func_name
+        self.sockfd = sockfd
+        self.buf_addr = buf_addr
+        self.requested_len = requested_len
+        self.fdata = fdata
+
+    def stop(self):
+        try:
+            actual_len = int(gdb.parse_and_eval("$eax"))
+            if actual_len <= 0:
+                print(f"[{self.func_name} done] fd={self.sockfd} return<=0 ({actual_len})\n")
+                return False
+
+            n = min(actual_len, self.requested_len, 512)
+            inf = gdb.selected_inferior()
+            data = inf.read_memory(self.buf_addr, n).tobytes()
+
+            parse_m2_packet(data, self.buf_addr)
+
+        except gdb.error as e:
+            print(f"[TraceFinish] gagal: {e}")
+        return False
+
+    def out_of_scope(self):
+        print(f"[{self.func_name}] fd={self.sockfd} keluar scope tanpa return normal")
+
+
 
 # Normalnya buffer terisi setelah akhir fungsi, tapi recvmsg kayanya gak
 def buffer_trace(func):
@@ -282,8 +314,11 @@ def buffer_trace(func):
             print(f" -> iov_buf=0x{buf_addr:x} len={length}")
 
             length = min(length, 512)
-            data = inf.read_memory(buf_addr, length).tobytes()
-            out_m2 = parse_m2_packet(data, buf_addr)
+            if func == "sendmsg":
+                data = inf.read_memory(buf_addr, length).tobytes()
+                out_m2 = parse_m2_packet(data, buf_addr)
+            else:
+                TraceAfter(frame, func, sockfd, buf_addr, length)
 
         ts = int(time.time() * 1000)
         output = {

@@ -4,6 +4,7 @@ import traceback
 import json
 import time
 import os
+import ipaddress
 
 def parse_m2_packet(data, buf_addr, fdata):
     if len(data) < 6:
@@ -122,6 +123,245 @@ def get_sock_path(fd, func_addr):
     return result
 
 
+# Linux socket constants
+SOL_SOCKET = 1
+
+SO_TYPE = 3
+SO_ACCEPTCONN = 30
+SO_DOMAIN = 39
+
+AF_UNIX = 1
+AF_INET = 2
+AF_INET6 = 10
+
+SOCKET_TYPES = {
+    1: "SOCK_STREAM",
+    2: "SOCK_DGRAM",
+    3: "SOCK_RAW",
+    4: "SOCK_RDM",
+    5: "SOCK_SEQPACKET",
+}
+
+DOMAINS = {
+    1: "AF_UNIX",
+    2: "AF_INET",
+    10: "AF_INET6",
+}
+
+
+class SocketInfo:
+    def __init__(self):
+        self.inf = gdb.selected_inferior()
+        # Resolve libc function addresses
+        self.func = {
+            name: self.get_address(name)
+            for name in (
+                "getsockopt",
+                "getsockname",
+                "getpeername",
+                "malloc",
+                "free",
+            )
+        }
+        self.buf = None
+        self.length = None
+
+    def get_address(self, name):
+        return int(gdb.parse_and_eval(
+            f"(unsigned long)&{name}"
+        ))
+
+    def call(self, name, signature, args):
+        addr = self.func[name]
+
+        expr = (
+            f"((int (*)({signature})){addr})"
+            f"({args})"
+        )
+
+        return int(gdb.parse_and_eval(expr))
+
+    def allocate(self):
+        self.buf = int(gdb.parse_and_eval(
+            "(unsigned long)malloc(128)"
+        ))
+
+        self.length = int(gdb.parse_and_eval(
+            "(unsigned long)malloc(4)"
+        ))
+
+        if not self.buf or not self.length:
+            raise RuntimeError("malloc failed")
+
+        self.inf.write_memory(self.buf, b"\x00" * 128)
+
+    def free(self):
+        for addr in (self.buf, self.length):
+            if addr:
+                try:
+                    gdb.parse_and_eval(
+                        f"((void (*)(void*)){self.func['free']})({addr})"
+                    )
+                except gdb.error:
+                    pass
+
+        self.buf = None
+        self.length = None
+
+    def get_option(self, fd, option):
+        self.inf.write_memory(self.buf, b"\x00" * 4)
+        self.inf.write_memory(
+            self.length,
+            struct.pack("<I", 4)
+        )
+        ret = self.call(
+            "getsockopt",
+            "int,int,int,void*,unsigned int*",
+            f"{fd}, {SOL_SOCKET}, {option}, "
+            f"(void*){self.buf}, "
+            f"(unsigned int*){self.length}"
+        )
+        if ret != 0:
+            return None
+
+        return struct.unpack(
+            "<i",
+            self.inf.read_memory(self.buf, 4)
+        )[0]
+
+    def get_address_info(self, fd, function):
+        self.inf.write_memory(self.buf, b"\x00" * 128)
+        self.inf.write_memory(
+            self.length,
+            struct.pack("<I", 128)
+        )
+        ret = self.call(
+            function,
+            "int,void*,unsigned int*",
+            f"{fd}, (void*){self.buf}, "
+            f"(unsigned int*){self.length}"
+        )
+
+        if ret != 0:
+            return None
+
+        size = struct.unpack(
+            "<I",
+            self.inf.read_memory(self.length, 4)
+        )[0]
+
+        if size < 2 or size > 128:
+            return None
+
+        return bytes(self.inf.read_memory(self.buf, size))
+
+    def decode_address(self, raw):
+        if raw is None:
+            return "(none)"
+        if len(raw) < 2:
+            return "(invalid address)"
+
+        family = struct.unpack_from("<H", raw)[0]
+        # Unix domain socket
+        if family == AF_UNIX:
+            if len(raw) <= 2:
+                return "(unnamed)"
+
+            path = raw[2:]
+            if path.startswith(b"\x00"):
+                return "(abstract) " + path[1:].hex()
+
+            path = path.split(b"\x00", 1)[0]
+            if not path:
+                return "(unnamed)"
+
+            return path.decode(errors="replace")
+
+        # IPv4
+        if family == AF_INET:
+            if len(raw) < 8:
+                return "(invalid IPv4)"
+
+            port = struct.unpack_from("!H", raw, 2)[0]
+            ip = ipaddress.IPv4Address(raw[4:8])
+
+            return f"{ip}:{port}"
+
+        # IPv6
+        if family == AF_INET6:
+            if len(raw) < 28:
+                return "(invalid IPv6)"
+
+            port = struct.unpack_from("!H", raw, 2)[0]
+            ip = ipaddress.IPv6Address(raw[8:24])
+            scope = struct.unpack_from("<I", raw, 24)[0]
+            result = f"[{ip}]"
+
+            if scope:
+                result += f"%{scope}"
+            return f"{result}:{port}"
+
+        return f"(family={family})"
+
+    def run(self, fd):
+        self.allocate()
+        try:
+            # Socket type
+            sock_type = self.get_option(fd, SO_TYPE)
+
+            # Socket domain
+            domain = self.get_option(fd, SO_DOMAIN)
+
+            # Local address
+            local_raw = self.get_address_info(
+                fd, "getsockname"
+            )
+            # Remote address
+            remote_raw = self.get_address_info(
+                fd, "getpeername"
+            )
+            # Fallback domain from sockaddr
+            if domain is None and local_raw:
+                domain = struct.unpack_from(
+                    "<H", local_raw
+                )[0]
+            # Listening socket
+            accepting = self.get_option(
+                fd, SO_ACCEPTCONN
+            )
+            print(f"FD          : {fd}")
+            print(
+                f"DOMAIN      : "
+                f"{DOMAINS.get(domain, str(domain))}"
+            )
+            print(
+                f"TYPE        : "
+                f"{SOCKET_TYPES.get(sock_type, str(sock_type))}"
+            )
+            print(
+                f"LOCAL       : "
+                f"{self.decode_address(local_raw)}"
+            )
+            print(
+                f"REMOTE      : "
+                f"{self.decode_address(remote_raw)}"
+            )
+            if accepting == 1:
+                status = "LISTENING"
+            elif remote_raw is not None:
+                status = "CONNECTED"
+            elif local_raw is not None:
+                status = "BOUND / UNCONNECTED"
+            else:
+                status = "UNKNOWN"
+
+            print(f"STATUS      : {status}")
+            print("=" * 45)
+
+        finally:
+            self.free()
+
+
 
 # ---------------------------------------------------------------------
 # FinishBreakpoint: dipasang di entry, trigger otomatis saat recvmsg/sendmsg return
@@ -149,13 +389,14 @@ class RecvmsgFinish(gdb.FinishBreakpoint):
 
             # only 32-bit
             #peer = get_peer_cred(self.sockfd, "0xf7fdd74c")
-            path = get_sock_path(self.sockfd, "0xf7fdd705")
+            #path = get_sock_path(self.sockfd, "0xf7fdd705")
 
-            print(f"FD: {path}")
+            #print(f"FD: {path}")
             print(f"RETURN [{self.func_name}] fd={self.sockfd} len={actual_len}")
             #print(f"data return ({len(data)} bytes): {data[:64].hex()}{'...' if len(data) > 64 else ''}")
 
-            parse_m2_packet(data, self.buf_addr, self.fdata)
+            SocketInfo().run(self.sockfd)
+            #parse_m2_packet(data, self.buf_addr, self.fdata)
 
         except gdb.error as e:
             print(f"[RecvmsgFinish] gagal: {e}")

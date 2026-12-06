@@ -109,7 +109,7 @@ GLOBAL.simgr = simgr
 SIGNALS.state_updated.emit()
 
 simgr = p.factory.simgr(new_concrete_state)
-simgr.use_technique(angr.exploration_techniques.Symbion(find=[0x400cd6]) )
+simgr.use_technique(angr.exploration_techniques.Symbion(find=[0x400cd6]))
 
 exploration = simgr.run()
 GLOBAL.simgr = simgr
@@ -400,4 +400,99 @@ for i in md.disasm(raw, addr):
 bv.add_user_segment(addr, len(raw), 0, len(raw), SegmentFlag.SegmentReadable | SegmentFlag.SegmentExecutable)
 bv.write(addr, raw)
 bv.add_function(addr)
+```
+
+Dump struktur salah satu fungsi mproxy mikrotik 7
+```
+import subprocess
+import os
+import nose
+import avatar2 as avatar2
+import angr
+import claripy
+from angr_targets import AvatarGDBConcreteTarget
+from gproxy.data_global import GLOBAL, SIGNALS
+
+avatar_gdb = AvatarGDBConcreteTarget(avatar2.archs.X86, "192.168.0.103", 8243) #other terminal $ gdbserver :1234 ./packed_elf64
+p = angr.Project("/media/jin/4abb279b-6d65-4663-97c2-26987f64673a/home/yuna/Lab/DockerImage-mikrotik/modif/npk-routeros/bak/7.20.1-git/ext/squashfs-root/nova/bin/mproxy", concrete_target=avatar_gdb, use_sim_procedures=True)
+
+entry_state = p.factory.entry_state()
+entry_state.options.add(angr.options.SYMBION_SYNC_CLE)
+entry_state.options.add(angr.options.SYMBION_KEEP_STUBS_ON_SYNC)
+simgr = p.factory.simgr(entry_state)
+
+def UPD():
+    GLOBAL.simgr = simgr
+    SIGNALS.state_updated.emit()
+
+simgr.use_technique(angr.exploration_techniques.Symbion(find=[0x804fca4]))
+exploration = simgr.run()
+
+GLOBAL.simgr = simgr
+SIGNALS.state_updated.emit()
+
+state = exploration.stashes['found'][0]
+self_addr = state.solver.eval(state.regs.eax)
+
+def inspect_tcpremote_struct(state, addr):
+    def u32(offset):
+        data = state.memory.load(addr + offset, 4)
+        return int.from_bytes(
+            state.solver.eval(data, cast_to=bytes),
+            "little"
+        )
+    print("\n===== TcpRemote fields struktur =====")
+    print(f"vtable       : 0x{u32(0x000):08x}")
+    print(f"buffer       : 0x{addr+4:08x}")
+    print(f"buffer_len  : {u32(0x2004)}")
+    print(f"dispatcher   : 0x{u32(0x2018):08x}")
+    print(f"socket_fd    : {u32(0x201c)}")
+    print(f"read_flag    : {u32(0x2035) & 0xff}")
+    print(f"read_context : 0x{u32(0x2038):08x}")
+    print("============================\n")
+
+buffer_addr = self_addr + 4
+length_addr = self_addr + 0x2004
+buffer_len = state.solver.eval(
+    state.memory.load(
+        length_addr,
+        4,
+        endness=state.arch.memory_endness
+    )
+)
+print("self       :", hex(self_addr))
+print("buffer     :", hex(buffer_addr))
+print("buffer_len :", buffer_len)
+
+# 6. Baca payload konkret sebelum disimbolikkan
+original = state.solver.eval(
+    state.memory.load(buffer_addr, buffer_len),
+    cast_to=bytes
+)
+print("Original payload:", original.hex())
+
+# 7. Simbolikkan payload
+symbolic_bytes = []
+for i in range(buffer_len):
+    byte = claripy.BVS("packet_%02d" % i, 8)
+    symbolic_bytes.append(byte)
+
+    state.memory.store(buffer_addr + i, byte, size=1)
+print("[+] Payload is now symbolic")
+
+# 8. Contoh mencari kondisi tertentu
+TARGET_BRANCH = 0x0804fd20
+simgr = project.factory.simgr(state)
+simgr.explore(find=TARGET_BRANCH)
+
+if simgr.found:
+    found = simgr.found[0]
+    print("[+] Branch reached")
+
+    for i, byte in enumerate(symbolic_bytes):
+        value = found.solver.eval(byte)
+        print("packet[%02d] = 0x%02x" % (i, value))
+
+
+
 ```

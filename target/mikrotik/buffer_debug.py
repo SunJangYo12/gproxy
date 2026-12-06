@@ -366,8 +366,8 @@ class SocketInfo:
 # ---------------------------------------------------------------------
 # FinishBreakpoint: dipasang di entry, trigger otomatis saat recvmsg/sendmsg return
 # ---------------------------------------------------------------------
-class RecvmsgFinish(gdb.FinishBreakpoint):
-    def __init__(self, frame, func_name, sockfd, buf_addr, requested_len, fdata):
+class BpFinish(gdb.FinishBreakpoint):
+    def __init__(self, frame, func_name, sockfd, buf_addr, requested_len, fdata=None):
         super().__init__(frame, internal=False)
         self.func_name = func_name
         self.sockfd = sockfd
@@ -377,7 +377,9 @@ class RecvmsgFinish(gdb.FinishBreakpoint):
 
     def stop(self):
         try:
-            actual_len = int(gdb.parse_and_eval("$eax"))
+            arch = gdb.selected_frame().architecture().name()
+            reg = "$rax" if "x86-64" in arch else "$eax"
+            actual_len = int(gdb.parse_and_eval(reg))
 
             if actual_len <= 0:
                 print(f"[{self.func_name} done] fd={self.sockfd} return<=0 ({actual_len})")
@@ -393,9 +395,9 @@ class RecvmsgFinish(gdb.FinishBreakpoint):
 
             #print(f"FD: {path}")
             print(f"RETURN [{self.func_name}] fd={self.sockfd} len={actual_len}")
-            #print(f"data return ({len(data)} bytes): {data[:64].hex()}{'...' if len(data) > 64 else ''}")
+            print(f"data return ({len(data)} bytes): {data[:64].hex()}{'...' if len(data) > 64 else ''}")
 
-            SocketInfo().run(self.sockfd)
+            #SocketInfo().run(self.sockfd)
             #parse_m2_packet(data, self.buf_addr, self.fdata)
 
         except gdb.error as e:
@@ -405,10 +407,122 @@ class RecvmsgFinish(gdb.FinishBreakpoint):
     def out_of_scope(self):
         print(f"[{self.func_name}] fd={self.sockfd} keluar scope tanpa return normal")
 
+import gdb
+
+class TcpRemoteFinish(gdb.FinishBreakpoint):
+
+    def __init__(self, frame, addr, size):
+        super().__init__(frame, internal=False)
+
+        self.addr = addr
+        self.size = size
+        self.before = bytes(
+            gdb.selected_inferior().read_memory(addr, size)
+        )
+
+    def stop(self):
+        try:
+            inf = gdb.selected_inferior()
+
+            after = bytes(
+                inf.read_memory(self.addr, self.size)
+            )
+
+            print("\n========== TcpRemote CHANGES ==========")
+            print(f"Address : 0x{self.addr:08x}")
+            print(f"Size    : 0x{self.size:x}")
+
+            changes = []
+
+            for i, (old, new) in enumerate(
+                zip(self.before, after)
+            ):
+                if old != new:
+                    changes.append((i, old, new))
+
+            if not changes:
+                print("[+] No changes")
+                return False
+
+            for offset, old, new in changes:
+                print(
+                    f"[+0x{offset:03x}] "
+                    f"{old:02x} -> {new:02x}"
+                )
+
+            print(f"\nTotal changed bytes: {len(changes)}")
+            print("=======================================\n")
+
+        except gdb.error as e:
+            print(f"[TcpRemoteFinish] {e}")
+
+        return False
+
+
+def inspect_tcpremote_struct(addr):
+    inf = gdb.selected_inferior()
+
+    def u32(offset):
+        return int.from_bytes(
+            inf.read_memory(addr + offset, 4).tobytes(),
+            "little"
+        )
+    print("\n===== TcpRemote fields struktur =====")
+    print(f"vtable       : 0x{u32(0x000):08x}")
+    print(f"buffer       : 0x{addr+4:08x}")
+    print(f"buffer_len  : {u32(0x2004)}")
+    print(f"dispatcher   : 0x{u32(0x2018):08x}")
+    print(f"socket_fd    : {u32(0x201c)}")
+    print(f"read_flag    : {u32(0x2035) & 0xff}")
+    print(f"read_context : 0x{u32(0x2038):08x}")
+    print("============================\n")
+
+    return
+    print("\n========== DUMP struktur (sub_804fca4)==========")
+    print(f"self = 0x{self_addr:08x}")
+    data = inf.read_memory(self_addr, 0x203c).tobytes()
+    for i in range(0, len(data), 16):
+        chunk = data[i:i+16]
+
+        hex_data = " ".join(
+            f"{b:02x}" for b in chunk
+        )
+        print(
+            f"+0x{i:03x}: {hex_data}"
+        )
+    print("=====================================\n")
 
 
 def buffer_trace_debug(func, fdata):
-    if func == "recvmsg" or func == "sendmsg":
+    if func == "sub_804fca4":
+        inf = gdb.selected_inferior()
+
+        self_addr = int(gdb.parse_and_eval("$eax")) & 0xffffffff
+        inspect_tcpremote_struct(self_addr)
+
+
+    elif func == "read":
+        inf = gdb.selected_inferior()
+        frame = gdb.selected_frame()
+        is64 = "x86-64" in frame.architecture().name()
+        ptr_size = 8 if is64 else 4
+        fmt = "<Q" if is64 else "<I"
+
+        if is64:
+            fd = int(frame.read_register("rdi"))
+            buf_addr = int(frame.read_register("rsi"))
+            requested_len = int(frame.read_register("rdx"))
+        else:
+            esp = int(frame.read_register("esp"))
+            fd = struct.unpack("<I", inf.read_memory(esp + 4, 4).tobytes())[0]
+            buf_addr = struct.unpack("<I", inf.read_memory(esp + 8, 4).tobytes())[0]
+            requested_len = struct.unpack("<I", inf.read_memory(esp + 12, 4).tobytes())[0]
+
+        BpFinish(frame, func, fd, buf_addr, requested_len)
+
+
+
+    elif func == "recvmsg" or func == "sendmsg":
         inf = gdb.selected_inferior()
         frame = gdb.selected_frame()
         is64 = "x86-64" in frame.architecture().name()
@@ -451,4 +565,4 @@ def buffer_trace_debug(func, fdata):
 
             # pasang FinishBreakpoint SEKARANG, selagi frame masih fresh,
             # SEBELUM ada inferior call lain (get_peer_cred dipanggil nanti di dalam stop())
-            RecvmsgFinish(frame, func, sockfd, buf_addr, length, fdata)
+            BpFinish(frame, func, sockfd, buf_addr, length, fdata)

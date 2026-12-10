@@ -407,7 +407,6 @@ class BpFinish(gdb.FinishBreakpoint):
     def out_of_scope(self):
         print(f"[{self.func_name}] fd={self.sockfd} keluar scope tanpa return normal")
 
-import gdb
 
 class TcpRemoteFinish(gdb.FinishBreakpoint):
 

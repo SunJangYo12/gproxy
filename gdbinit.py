@@ -6,12 +6,15 @@ import re
 import time, threading
 import sys,os
 import datetime
+import struct
+from collections import deque
 
 MYFILE = os.path.abspath(os.path.expanduser(__file__))
 if os.path.islink(MYFILE):
     MYFILE = os.readlink(MYFILE)
 sys.path.insert(0, os.path.dirname(MYFILE) + "/gdbutils")
 sys.path.insert(0, os.path.dirname(MYFILE) + "/target/mikrotik")
+sys.path.insert(0, os.path.dirname(MYFILE) + "/target/mikrotik/fuzzer")
 sys.path.insert(0, os.path.dirname(MYFILE))
 
 from settings import Settings
@@ -24,8 +27,8 @@ import kernel_cmd
 import detect_struct
 import fuzzer_ptrace
 from address_human import AddressHuman, StackHuman, ArchType
-import struct
-from collections import deque
+from gdb_coverage import BBCoverage, BB_LIST, CLOSE_ADDR
+from gdb_repro import ReplayBreakpoint, expected_edges, RCOV_PATH, RCLOSE_ADDR
 
 proxy = xmlrpc.client.ServerProxy("http://127.0.0.1:1337", allow_none=True)
 
@@ -649,7 +652,6 @@ class LoadTrace(gdb.Command):
                 print("[+] failed!")
             return
 
-
         elif arg == "gen-block":
             if myparam == "":
                 print("[!] type param eg. cmdtracefunc gen-block 0x123")
@@ -662,11 +664,65 @@ class LoadTrace(gdb.Command):
                 print("[+] failed!")
             return
 
+        elif arg == "coverage-repro":
+            if myparam == "":
+                print("[!] type param eg. cmdtracefunc coverage-repro ~/corpus_bp/0001.json")
+                return
+
+            def load_edges(cov_path):
+                with open(cov_path) as f:
+                    data = json.load(f)
+                edges = [(int(s, 16), int(d, 16)) for s, d in data["edges"]]
+                return edges
+
+            def bb_addresses_from_edges(edges):
+                addrs = set()
+                for src, dst in edges:
+                    addrs.add(src)
+                    addrs.add(dst)
+                return addrs
+
+            RCOV_PATH = myparam #"/home/jin/.binaryninja/plugins/gproxy/target/mikrotik/fuzzer/corpus_bp/000001.cov.json"
+            expected_edges = set(load_edges(RCOV_PATH))
+            bb_addrs = bb_addresses_from_edges(expected_edges)
+            bb_addrs.add(RCLOSE_ADDR)
+
+            for addr in bb_addrs:
+                ReplayBreakpoint(addr)
+            print("[+] Replay: installed %d breakpoints from %s" % (len(bb_addrs), RCOV_PATH))
+
+            return
+
+        elif arg == "coverage":
+            target_bb = []
+            with open("/tmp/funcs.txt") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+
+                    parts = line.split()
+                    addr = int(parts[0], 0)
+                    name = parts[1] if len(parts) > 1 else None
+                    target_bb.append(addr)
+
+                    if name == "close":
+                        CLOSE_ADDR = addr
+                        print("[+] handle by close: "+hex(addr))
+
+            BB_LIST = target_bb
+            for addr in BB_LIST:
+                BBCoverage(addr)
+
+            print("[+] Installed %d basic block breakpoints" % len(BB_LIST))
+            return
+
         else:
             print("\nImportant: binaryninja harus di rebase mengikuti base address gdb")
             print("Usage: cmdtracefunc gen-import <= generate function import addr from binja")
             print("Usage: cmdtracefunc gen-export <= generate function export addr from binja")
             print("Usage: cmdtracefunc gen-block 0x123,0x22.. <= generate function addr from binja by address function block")
+            print("Usage: cmdtracefunc coverage <= mengumpulkan coverage by gdb, baca README di target/mikrotik")
             print("Usage: cmdtracefunc dprintf <= trace with dprintf(old) now using breakpoint")
             print("Usage: cmdtracefunc run <= setup breakpoint, continue for start")
             print("Usage: cmdtracefunc run-bn")

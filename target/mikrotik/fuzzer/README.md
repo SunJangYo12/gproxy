@@ -1,0 +1,20 @@
+# run fuzzer
+```
+- Guest:
+$ ./gdbserver.i686 --attach 192.168.0.100:443 `pidof mproxy`
+
+- Host:
+$ gdb ./mproxy
+(gdb) cmdtracefunc gen-block 0x804fca4,0x804f67c,0x804f600,0x804f436
+============== NOTE ===============
+edit /tmp/funcs.txt menyesuaikan targat yang diminati
+juga tambahkan address close
+============== NOTE ===============
+
+(gdb) cmdtracefunc fuzzer
+(gdb) continue
+
+di terminal lain
+$ python fuzz_driver.py
+
+```

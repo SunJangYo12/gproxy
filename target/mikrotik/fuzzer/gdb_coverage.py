@@ -2,6 +2,7 @@ import gdb
 import json
 import os
 
+# hardcoded tidak masalah karena diubah di gdbinit
 BB_LIST = [
     0x804fca4, 0x804fd70, 0x804fcc4, 0x804fd8a, 0x804fd74,
     0x804fcda, 0x804fd78, 0x804fcfd, 0x804fcef, 0x804fd11,
@@ -59,8 +60,17 @@ class BBCoverage(gdb.Breakpoint):
         if previous_bb is not None:
             current_edges.add((previous_bb, current_bb))
         previous_bb = current_bb
+
+        print(hex(self.address))
+        gdb.post_event(self._deferred_delete)
+
         return False
 
-for addr in BB_LIST:
-    BBCoverage(addr)
-print("[+] Installed %d basic block breakpoints" % len(BB_LIST))
+    def _deferred_delete(self):
+        if self.is_valid():   # breakpoint belum terhapus dari jalur lain
+            self.delete()
+
+            if self.address in BB_LIST:
+                print(f"HIT/REMOVE breakpoint: {hex(self.address)}")
+                BB_LIST.remove(self.address)
+

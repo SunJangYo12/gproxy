@@ -14,6 +14,10 @@ WAIT_TIMEOUT = 5  # detik nunggu signal coverage muncul setelah kirim testcase
 BASE_PAYLOAD = b'\x27\x06admin\x00\x01$\xaa\xaf\xd1\x91ei\x0c|\x9b\x1f\xfdv\x02\xed\xc6\xcb\xe8\xf5\xb9\xbb\x15\x9f \xa3\xb3\xe0\x02@\xd8P\x01'
 #BASE_PAYLOAD = b'\xAA\xAA'
 
+COLOR_RED = "\033[91m"
+COLOR_GREEN = "\033[92m"
+COLOR_RESET = "\033[0m"
+
 def save_corpus(seq, testcase: bytes):
     os.makedirs("corpus", exist_ok=True)
     os.makedirs("corpus_bp", exist_ok=True)
@@ -85,25 +89,30 @@ def main():
         try:
             req = send_testcase(testcase)
         except (ConnectionError, socket.timeout) as e:
-            print(f"[!] No respon=[{e}] payload=[{len(testcase)}]")
+            print(f"{COLOR_RED}[!] No respon=[{e}] payload={len(testcase)}{COLOR_RESET}")
             crash_timeout = True
             req = 0
 
         sig = wait_for_new_coverage(last_seq)
         if sig is None:
-            print("[!] timeout nunggu coverage signal — cek apakah target masih hidup / breakpoint ASLR")
+            print(f"{COLOR_RED}[!] timeout nunggu coverage signal — cek apakah target masih hidup / breakpoint ASLR{COLOR_RESET}")
             continue
 
         last_seq = sig["seq"]
+        new_cov = 0
+
         if sig["new_edge_count"] > 0:
-            print(f"[+] NEW COVERAGE +{sig['new_edge_count']} (fuzzcase {sig['fuzzcases']})")
+            new_cov = sig['new_edge_count']
             save_corpus(sig["seq"], testcase)
 
         if crash_timeout:
             save_corpus_timeout(sig["seq"], testcase)
             crash_timeout = False
         else:
-            print(f"Count={last_seq} payload={len(testcase)} respon={len(req)}")
+            if new_cov > 0:
+                print(f"{COLOR_GREEN}[+] Fuzzcases={last_seq} payload={len(testcase)} respon={len(req)} NEW={new_cov}{COLOR_RESET}")
+            else:
+                print(f"[+] Fuzzcases={last_seq} payload={len(testcase)} respon={len(req)}")
 
 
 def wait_result_repro(timeout=5):

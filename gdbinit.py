@@ -712,7 +712,7 @@ class LoadTrace(gdb.Command):
 
             BB_LIST = target_bb
             for addr in BB_LIST:
-                BBCoverage(addr)
+                BBCoverage(addr, len(BB_LIST))
 
             print("[+] Installed %d basic block breakpoints" % len(BB_LIST))
             return
